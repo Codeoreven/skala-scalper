@@ -33,6 +33,7 @@ class AlgoTradingGUI(ctk.CTk):
         self.banknifty_var = tk.StringVar(value="0.00")
         self.overall_pnl_var = tk.StringVar(value="0.00")
         self.paper_trading_var = tk.BooleanVar(value=True)
+        self.full_continuous_var = tk.BooleanVar(value=False)
         self.status_var = tk.StringVar(value="Stopped")
         
         # Create main layout
@@ -57,6 +58,19 @@ class AlgoTradingGUI(ctk.CTk):
         # Right side controls
         right_frame = ctk.CTkFrame(header_frame, fg_color="transparent")
         right_frame.pack(side="right", padx=20, pady=10)
+        
+        # Full / Continuous toggle (off = gray, on = green)
+        self.full_mode_switch = ctk.CTkSwitch(
+            right_frame,
+            text="Full",
+            variable=self.full_continuous_var,
+            onvalue=True,
+            offvalue=False,
+            font=ctk.CTkFont(size=12),
+            fg_color="#cccccc",        # track color (off)
+            progress_color="#28a745"   # track color when on (green)
+        )
+        self.full_mode_switch.pack(side="left", padx=10)
         
         # Paper Trading Checkbox
         paper_trading_check = ctk.CTkCheckBox(
