@@ -1,5 +1,5 @@
 {
-    "index_selector": "BOTH",
+    "index_selector": "BANKNIFTY",
     "strike_selector": "1",
     "quantity_lots": "1",
     "max_profit": "100000",

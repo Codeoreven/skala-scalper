@@ -199,6 +199,11 @@ class BrokerConnectionWindow(ctk.CTkToplevel):
         )
         self.auth_code_entry.pack(fill="x", pady=(0, 20))
         
+        # Auto-detect when auth code is pasted/entered (looks like a valid auth code)
+        self.auth_code_entry.bind("<KeyRelease>", self._on_auth_code_changed)
+        self.auth_code_entry.bind("<FocusOut>", self._on_auth_code_changed)
+        self.auth_code_entry.bind("<Button-1>", lambda e: self.auth_code_entry.select_range(0, "end"))
+        
         # Status Label
         self.status_label = ctk.CTkLabel(
             content_frame,
@@ -280,6 +285,22 @@ class BrokerConnectionWindow(ctk.CTkToplevel):
         )
         close_btn.pack(pady=(0, 20))
         
+    def _on_auth_code_changed(self, event=None):
+        """Auto-detect when a valid-looking auth code is entered/pasted"""
+        auth_code = self.auth_code_var.get().strip()
+        # Fyers auth codes are typically long alphanumeric strings (50+ chars)
+        # If it looks like a valid code, auto-trigger connection after a short delay
+        if len(auth_code) > 30 and auth_code.isalnum():
+            # Small delay to ensure paste is complete
+            self.after(500, lambda: self._auto_connect_if_valid(auth_code))
+    
+    def _auto_connect_if_valid(self, auth_code):
+        """Auto-connect if auth code still looks valid"""
+        current_code = self.auth_code_var.get().strip()
+        if current_code == auth_code and len(current_code) > 30:
+            self.show_message("✓ Auth code detected! Connecting...", "success")
+            self.connect_to_broker()
+    
     def open_broker_auth(self):
         """Open broker authentication page in browser"""
         if not self.broker_settings:
@@ -291,12 +312,16 @@ class BrokerConnectionWindow(ctk.CTkToplevel):
         if not client_id:
             self.show_message("Client ID not found in settings", "error")
             return
-            
+        
+        # Try to use localhost redirect if possible, otherwise use default
+        # You can change this to http://127.0.0.1:8000/callback if Fyers accepts it
+        redirect_uri = "https://trade.fyers.in/api-login/redirect-uri/index.html"  # Default Fyers redirect
+        
         # Construct the Fyers authentication URL
         auth_url = (
             f"https://api-t1.fyers.in/api/v3/generate-authcode?"
             f"client_id={client_id}&"
-            f"redirect_uri=https%3A%2F%2Fdev.fyers.in%2Fredirection%2Findex.html&"
+            f"redirect_uri={redirect_uri}&"
             f"response_type=code&"
             f"state=sample_state&"
             f"nonce=sample_nonce"
@@ -305,7 +330,10 @@ class BrokerConnectionWindow(ctk.CTkToplevel):
         try:
             # Open the URL in default browser
             webbrowser.open(auth_url)
-            self.show_message("✓ Browser opened. Please authorize and copy the code.", "success")
+            self.show_message("✓ Browser opened. Paste the auth code below (auto-detects).", "success")
+            
+            # Focus on auth code entry for easy paste
+            self.after(500, lambda: self.auth_code_entry.focus())
             
             # Log to parent window
             if hasattr(self.parent, 'add_log'):
@@ -521,6 +549,14 @@ def get_access_token():
     tokens = load_fyers_tokens()
     if tokens:
         return tokens.get("access_token")
+    return None
+
+
+def get_client_id():
+    """Get the Fyers client ID from saved tokens"""
+    tokens = load_fyers_tokens()
+    if tokens:
+        return tokens.get("client_id")
     return None
 
 

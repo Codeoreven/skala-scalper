@@ -57,7 +57,10 @@ class FyersWebSocketManager:
             # Subscribe to Nifty 50 and Bank Nifty after auth success
             if msg_type == defines.AUTH_TYPE and msg_status == defines.SUCCESS:
                 if self.parent_gui and hasattr(self.parent_gui, 'add_log'):
-                    self.parent_gui.after(0, lambda: self.parent_gui.add_log("WebSocket authenticated, subscribing to NIFTY50 & BANKNIFTY..."))
+                    try:
+                        self.parent_gui.after(0, lambda: self.parent_gui.add_log("WebSocket authenticated, subscribing to NIFTY50 & BANKNIFTY..."))
+                    except RuntimeError:
+                        pass
                 self.subscribe_symbols(self.static_symbols, is_static=True)
                 if self.dynamic_symbols:
                     self.subscribe_symbols(self.dynamic_symbols, is_static=False)
@@ -76,16 +79,23 @@ class FyersWebSocketManager:
             with self.lock:
                 self.symbol_data[symbol] = message
             
-            # Update GUI in main thread
-            if self.parent_gui and hasattr(self.parent_gui, 'update_market_data') and hasattr(self.parent_gui, 'after'):
-                self.parent_gui.after(0, lambda msg=message: self.parent_gui.update_market_data(msg))
+            # Update GUI in main thread (thread-safe)
+            if self.parent_gui and hasattr(self.parent_gui, 'update_market_data'):
+                try:
+                    self.parent_gui.after(0, lambda msg=message: self.parent_gui.update_market_data(msg))
+                except RuntimeError:
+                    # GUI might be closed or main loop not running - skip update
+                    pass
                     
         except Exception as e:
             print(f"[WebSocket] Error in onmessage: {e}")
             import traceback
             traceback.print_exc()
             if self.parent_gui and hasattr(self.parent_gui, 'add_log'):
-                self.parent_gui.after(0, lambda err=str(e): self.parent_gui.add_log(f"WebSocket message error: {err}"))
+                try:
+                    self.parent_gui.after(0, lambda err=str(e): self.parent_gui.add_log(f"WebSocket message error: {err}"))
+                except RuntimeError:
+                    pass
     
     def onerror(self, message):
         """
@@ -96,7 +106,10 @@ class FyersWebSocketManager:
         """
         print(f"WebSocket Error: {message}")
         if self.parent_gui and hasattr(self.parent_gui, 'add_log'):
-            self.parent_gui.after(0, lambda: self.parent_gui.add_log(f"WebSocket error: {message}"))
+            try:
+                self.parent_gui.after(0, lambda msg=message: self.parent_gui.add_log(f"WebSocket error: {msg}"))
+            except RuntimeError:
+                pass
     
     def onclose(self, message):
         """
@@ -106,11 +119,17 @@ class FyersWebSocketManager:
         self.is_connected = False
         
         if self.parent_gui and hasattr(self.parent_gui, 'add_log'):
-            self.parent_gui.after(0, lambda: self.parent_gui.add_log("WebSocket connection closed"))
+            try:
+                self.parent_gui.after(0, lambda: self.parent_gui.add_log("WebSocket connection closed"))
+            except RuntimeError:
+                pass
             
         # Update GUI connection status
         if self.parent_gui and hasattr(self.parent_gui, 'update_websocket_status'):
-            self.parent_gui.after(0, lambda: self.parent_gui.update_websocket_status(False))
+            try:
+                self.parent_gui.after(0, lambda: self.parent_gui.update_websocket_status(False))
+            except RuntimeError:
+                pass
     
     def onopen(self):
         """
@@ -121,9 +140,15 @@ class FyersWebSocketManager:
         self.is_connected = True
         
         if self.parent_gui and hasattr(self.parent_gui, 'add_log'):
-            self.parent_gui.after(0, lambda: self.parent_gui.add_log("✓ WebSocket connected, authenticating..."))
+            try:
+                self.parent_gui.after(0, lambda: self.parent_gui.add_log("✓ WebSocket connected, authenticating..."))
+            except RuntimeError:
+                pass
         if self.parent_gui and hasattr(self.parent_gui, 'update_websocket_status'):
-            self.parent_gui.after(0, lambda: self.parent_gui.update_websocket_status(True))
+            try:
+                self.parent_gui.after(0, lambda: self.parent_gui.update_websocket_status(True))
+            except RuntimeError:
+                pass
         
         # Keep the socket running
         self.fyers_socket.keep_running()

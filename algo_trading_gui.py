@@ -25,6 +25,8 @@ class AlgoTradingGUI(ctk.CTk):
         self.websocket_manager = None
         # Map option symbol -> Treeview row id
         self.option_symbol_rows = {}
+        # Last completed 1-min candle per option symbol {symbol: candle}
+        self.option_candle_data = {}
         
         # Window configuration
         self.title("AlgoTrading Platform")
@@ -709,6 +711,9 @@ class AlgoTradingGUI(ctk.CTk):
         if option_symbols:
             self.add_algorithm_symbols(option_symbols)
 
+        # Fetch historical 1-min candles for each option (completed candles only)
+        self._fetch_historical_candles_for_options(option_symbols)
+
     def populate_positions_with_strikes(self, strike_rows):
         """
         Replace positions table content with calculated strike rows.
@@ -736,6 +741,42 @@ class AlgoTradingGUI(ctk.CTk):
             option_symbol = row.get("option_symbol")
             if option_symbol:
                 self.option_symbol_rows[option_symbol] = item_id
+
+    def _fetch_historical_candles_for_options(self, option_symbols):
+        """
+        Fetch last completed 1-min candle for each option symbol.
+        Stores in self.option_candle_data[symbol] = candle (single candle, not list).
+        Uses range_to = now - 1 min to get completed candles only.
+        """
+        from broker_connection_window import get_access_token, get_client_id
+        from historical_data import fetch_last_completed_candle
+
+        access_token = get_access_token()
+        client_id = get_client_id()
+        if not access_token or not client_id:
+            self.add_log("✗ No broker tokens. Cannot fetch historical candles.")
+            return
+
+        self.option_candle_data = {}
+        for symbol in option_symbols:
+            candle = fetch_last_completed_candle(
+                symbol=symbol,
+                access_token=access_token,
+                client_id=client_id,
+            )
+            if candle:
+                self.option_candle_data[symbol] = candle
+                self.add_log(f"Fetched last completed candle for {symbol}")
+            else:
+                self.add_log(f"✗ No historical data for {symbol}")
+
+    def get_last_completed_candle(self, option_symbol):
+        """
+        Return last completed 1-min candle for an option symbol.
+        Candle format: [timestamp, open, high, low, close, volume]
+        Returns None if no data.
+        """
+        return self.option_candle_data.get(option_symbol)
 
     def _get_next_thursday(self):
         """
@@ -811,6 +852,18 @@ class AlgoTradingGUI(ctk.CTk):
         dd_str = f"{expiry.day:02d}"
         return f"{exchange}:{underlying}{yy_str}{m_code}{dd_str}{int(strike)}{opt_type}"
 
+    def _get_monthly_month_code(self, month):
+        """
+        Map calendar month (1-12) to Fyers monthly month code (3-letter uppercase).
+        JAN, FEB, MAR, APR, MAY, JUN, JUL, AUG, SEP, OCT, NOV, DEC
+        """
+        mapping = {
+            1: "JAN", 2: "FEB", 3: "MAR", 4: "APR",
+            5: "MAY", 6: "JUN", 7: "JUL", 8: "AUG",
+            9: "SEP", 10: "OCT", 11: "NOV", 12: "DEC"
+        }
+        return mapping.get(month, "JAN")
+
     def _build_monthly_option_symbol(self, exchange, underlying, expiry, strike, opt_type):
         """
         Build Fyers monthly option symbol in format:
@@ -819,7 +872,7 @@ class AlgoTradingGUI(ctk.CTk):
         """
         yy = expiry.year % 100
         yy_str = f"{yy:02d}"
-        mmm = expiry.strftime("%b").upper()  # JAN, FEB, ...
+        mmm = self._get_monthly_month_code(expiry.month)  # JAN, FEB, ...
         return f"{exchange}:{underlying}{yy_str}{mmm}{int(strike)}{opt_type}"
         
     def open_settings(self):
