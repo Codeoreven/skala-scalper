@@ -6,7 +6,7 @@ Built with tkinter and customtkinter
 import customtkinter as ctk
 from tkinter import ttk
 import tkinter as tk
-from datetime import datetime
+from datetime import datetime, date, timedelta
 from settings_window import SettingsWindow, load_broker_settings, has_broker_settings
 
 # Set appearance mode and color theme
@@ -23,6 +23,8 @@ class AlgoTradingGUI(ctk.CTk):
         
         # WebSocket manager
         self.websocket_manager = None
+        # Map option symbol -> Treeview row id
+        self.option_symbol_rows = {}
         
         # Window configuration
         self.title("AlgoTrading Platform")
@@ -147,7 +149,7 @@ class AlgoTradingGUI(ctk.CTk):
         self.create_param_field(parent, "Index Selector")
         self.index_selector = ctk.CTkComboBox(
             parent,
-            values=["BANKNIFTY", "NIFTY50", "FINNIFTY"],
+            values=["BANKNIFTY", "NIFTY50", "BOTH"],
             width=160
         )
         self.index_selector.pack(pady=(0, 10), padx=15)
@@ -535,12 +537,56 @@ class AlgoTradingGUI(ctk.CTk):
         self.add_log("Strike prices refreshed")
         
     def save_parameters(self):
-        """Save algorithm parameters"""
-        self.add_log("Parameters saved successfully")
+        """Save algorithm parameters to a JSON file"""
+        try:
+            params = {
+                "index_selector": self.index_selector.get(),
+                "strike_selector": self.strike_entry.get(),
+                "quantity_lots": self.quantity_entry.get(),
+                "max_profit": self.max_profit_entry.get(),
+                "max_loss": self.max_loss_entry.get(),
+                "paper_trading": self.paper_trading_var.get(),
+                "full_continuous": self.full_continuous_var.get(),
+            }
+            import json, os
+            with open("algo_params.json", "w") as f:
+                json.dump(params, f, indent=4)
+            self.add_log("Parameters saved successfully")
+        except Exception as e:
+            self.add_log(f"✗ Failed to save parameters: {e}")
         
     def load_parameters(self):
-        """Load algorithm parameters"""
-        self.add_log("Parameters loaded from file")
+        """Load algorithm parameters from JSON file"""
+        import os, json
+        params_file = "algo_params.json"
+        if not os.path.exists(params_file):
+            self.add_log("No saved parameters found")
+            return
+        try:
+            with open(params_file, "r") as f:
+                params = json.load(f)
+            # Update widgets if keys exist
+            if "index_selector" in params:
+                self.index_selector.set(params["index_selector"])
+            if "strike_selector" in params:
+                self.strike_entry.delete(0, "end")
+                self.strike_entry.insert(0, params["strike_selector"])
+            if "quantity_lots" in params:
+                self.quantity_entry.delete(0, "end")
+                self.quantity_entry.insert(0, params["quantity_lots"])
+            if "max_profit" in params:
+                self.max_profit_entry.delete(0, "end")
+                self.max_profit_entry.insert(0, params["max_profit"])
+            if "max_loss" in params:
+                self.max_loss_entry.delete(0, "end")
+                self.max_loss_entry.insert(0, params["max_loss"])
+            if "paper_trading" in params:
+                self.paper_trading_var.set(bool(params["paper_trading"]))
+            if "full_continuous" in params:
+                self.full_continuous_var.set(bool(params["full_continuous"]))
+            self.add_log("Parameters loaded from file")
+        except Exception as e:
+            self.add_log(f"✗ Failed to load parameters: {e}")
         
     def start_trading(self):
         """Start trading algorithm"""
@@ -548,6 +594,8 @@ class AlgoTradingGUI(ctk.CTk):
         self.stop_btn.configure(state="normal")
         self.add_log("Trading algorithm started")
         self.status_var.set("Status: Running")
+        # Use current parameters to calculate strikes for testing
+        self.calculate_strikes_from_live_data()
         
     def stop_trading(self):
         """Stop trading algorithm"""
@@ -568,6 +616,211 @@ class AlgoTradingGUI(ctk.CTk):
             self.positions_tree.delete(item)
         self.add_placeholder_row()
         self.add_log("All positions exited")
+
+    def calculate_strikes_from_live_data(self):
+        """
+        Calculate CE/PE strike prices based on live index data and
+        populate the positions table for testing.
+        """
+        if not self.websocket_manager or not self.websocket_manager.is_connected:
+            self.add_log("✗ WebSocket not connected. Cannot calculate strikes from live data.")
+            return
+
+        selector = self.index_selector.get().upper()
+        indices = []
+        if selector == "BOTH":
+            indices = ["NIFTY50", "BANKNIFTY"]
+        elif selector == "NIFTY50":
+            indices = ["NIFTY50"]
+        else:
+            indices = ["BANKNIFTY"]
+
+        # Read quantity (lots) safely
+        try:
+            qty_lots = int(self.quantity_entry.get())
+        except ValueError:
+            qty_lots = 1
+
+        strike_rows = []
+        option_symbols = []
+
+        # Default expiry for option symbols: monthly (last Thursday of the month)
+        expiry_date = self._get_monthly_expiry_date()
+
+        for idx in indices:
+            if idx == "NIFTY50":
+                # Get current NIFTY price from WebSocket manager
+                try:
+                    price = float(self.websocket_manager.get_nifty_price())
+                except Exception:
+                    price = 0.0
+                step = 50
+                symbol_name = "NIFTY50"
+            else:
+                # BANKNIFTY
+                try:
+                    price = float(self.websocket_manager.get_banknifty_price())
+                except Exception:
+                    price = 0.0
+                step = 100
+                symbol_name = "BANKNIFTY"
+
+            if price <= 0:
+                self.add_log(f"✗ Could not get live price for {symbol_name}")
+                continue
+
+            # ATM strike rounded to nearest step
+            atm_strike = round(price / step) * step
+
+            # Underlying symbol used in Fyers option format
+            underlying = "NIFTY" if symbol_name == "NIFTY50" else "BANKNIFTY"
+
+            # Create two rows: CE and PE at ATM strike
+            for opt_type in ("CE", "PE"):
+                option_symbol = self._build_monthly_option_symbol(
+                    exchange="NSE",
+                    underlying=underlying,
+                    expiry=expiry_date,
+                    strike=int(atm_strike),
+                    opt_type=opt_type,
+                )
+                option_symbols.append(option_symbol)
+
+                strike_rows.append(
+                    {
+                        "symbol": symbol_name,
+                        "strike": int(atm_strike),
+                        "type": opt_type,
+                        "quantity": qty_lots,
+                        "entry_price": "",
+                        "current_price": "",
+                        "option_symbol": option_symbol,
+                    }
+                )
+
+        if not strike_rows:
+            self.add_log("No strikes calculated.")
+            return
+
+        # Populate table with calculated strikes
+        self.populate_positions_with_strikes(strike_rows)
+
+        # Subscribe to option symbols for live prices
+        if option_symbols:
+            self.add_algorithm_symbols(option_symbols)
+
+    def populate_positions_with_strikes(self, strike_rows):
+        """
+        Replace positions table content with calculated strike rows.
+        """
+        # Clear existing rows and option mapping
+        for item in self.positions_tree.get_children():
+            self.positions_tree.delete(item)
+        self.option_symbol_rows = {}
+
+        for row in strike_rows:
+            values = (
+                row["symbol"],
+                row["strike"],
+                row["type"],
+                row["quantity"],
+                row["entry_price"],
+                row["current_price"],
+                "",  # Capital Used
+                "",  # P&L
+                "Planned",  # Status
+                "",  # High
+                "",  # Low
+            )
+            item_id = self.positions_tree.insert("", "end", values=values)
+            option_symbol = row.get("option_symbol")
+            if option_symbol:
+                self.option_symbol_rows[option_symbol] = item_id
+
+    def _get_next_thursday(self):
+        """
+        Get next Thursday date (including today if today is Thursday).
+        Used for weekly option expiry.
+        """
+        today = date.today()
+        # Monday = 0, Thursday = 3
+        days_ahead = (3 - today.weekday()) % 7
+        return today + timedelta(days=days_ahead)
+
+    def _get_monthly_expiry_date(self):
+        """
+        Get monthly expiry date as last Thursday of the current month.
+        If today is after this month's expiry, returns last Thursday of next month.
+        """
+        today = date.today()
+        this_month_expiry = self._last_thursday_of_month(today.year, today.month)
+        if today <= this_month_expiry:
+            return this_month_expiry
+        # next month
+        next_month_year = today.year + (1 if today.month == 12 else 0)
+        next_month = 1 if today.month == 12 else (today.month + 1)
+        return self._last_thursday_of_month(next_month_year, next_month)
+
+    def _last_thursday_of_month(self, year, month):
+        """
+        Return the date of the last Thursday for a given month/year.
+        """
+        # get last day of month
+        if month == 12:
+            next_month_first = date(year + 1, 1, 1)
+        else:
+            next_month_first = date(year, month + 1, 1)
+        last_day = next_month_first - timedelta(days=1)
+
+        # walk backward to Thursday (weekday 3)
+        d = last_day
+        while d.weekday() != 3:
+            d -= timedelta(days=1)
+        return d
+
+    def _get_weekly_month_code(self, month):
+        """
+        Map calendar month (1-12) to Fyers weekly month code.
+        Jan=1, Feb=2, ..., Sep=9, Oct=O, Nov=N, Dec=D
+        """
+        mapping = {
+            1: "1",
+            2: "2",
+            3: "3",
+            4: "4",
+            5: "5",
+            6: "6",
+            7: "7",
+            8: "8",
+            9: "9",
+            10: "O",
+            11: "N",
+            12: "D",
+        }
+        return mapping.get(month, "")
+
+    def _build_weekly_option_symbol(self, exchange, underlying, expiry, strike, opt_type):
+        """
+        Build Fyers weekly option symbol in format:
+        {Ex}:{Ex_UnderlyingSymbol}{YY}{M}{dd}{Strike}{Opt_Type}
+        Example: NSE:NIFTY2010811000CE
+        """
+        yy = expiry.year % 100
+        yy_str = f"{yy:02d}"
+        m_code = self._get_weekly_month_code(expiry.month)
+        dd_str = f"{expiry.day:02d}"
+        return f"{exchange}:{underlying}{yy_str}{m_code}{dd_str}{int(strike)}{opt_type}"
+
+    def _build_monthly_option_symbol(self, exchange, underlying, expiry, strike, opt_type):
+        """
+        Build Fyers monthly option symbol in format:
+        {Ex}:{Underlying}{YY}{MMM}{Strike}{Opt_Type}
+        Example: NSE:NIFTY26FEB25450CE
+        """
+        yy = expiry.year % 100
+        yy_str = f"{yy:02d}"
+        mmm = expiry.strftime("%b").upper()  # JAN, FEB, ...
+        return f"{exchange}:{underlying}{yy_str}{mmm}{int(strike)}{opt_type}"
         
     def open_settings(self):
         """Open settings window for broker configuration"""
@@ -594,11 +847,51 @@ class AlgoTradingGUI(ctk.CTk):
             
             if symbol == "NSE:NIFTY50-INDEX":
                 self.nifty50_var.set(ltp_str)
+                # Update any NIFTY50 rows in positions table
+                self._update_table_current_price("NIFTY50", ltp_str)
             elif symbol == "NSE:NIFTYBANK-INDEX":
                 self.banknifty_var.set(ltp_str)
-                
+                # Update any BANKNIFTY rows in positions table
+                self._update_table_current_price("BANKNIFTY", ltp_str)
+            else:
+                # Option symbol updates
+                if hasattr(self, "option_symbol_rows") and symbol in self.option_symbol_rows:
+                    self._update_option_row_price(symbol, ltp_str)
         except Exception as e:
             print(f"Error updating market data: {e}")
+
+    def _update_table_current_price(self, symbol_label, ltp_str):
+        """
+        Helper: update 'Current Price' column for rows matching the given symbol label.
+        """
+        try:
+            for item_id in self.positions_tree.get_children():
+                values = list(self.positions_tree.item(item_id, "values"))
+                if not values:
+                    continue
+                # Column order: Symbol, Strike, Type, Quantity, Entry Price, Current Price, ...
+                if values[0] == symbol_label:
+                    # Set current price column (index 5)
+                    if len(values) >= 6:
+                        values[5] = ltp_str
+                        self.positions_tree.item(item_id, values=values)
+        except Exception as e:
+            print(f"Error updating table current price: {e}")
+
+    def _update_option_row_price(self, option_symbol, ltp_str):
+        """
+        Update Current Price column for the row corresponding to the given option symbol.
+        """
+        try:
+            item_id = self.option_symbol_rows.get(option_symbol)
+            if not item_id:
+                return
+            values = list(self.positions_tree.item(item_id, "values"))
+            if len(values) >= 6:
+                values[5] = ltp_str
+                self.positions_tree.item(item_id, values=values)
+        except Exception as e:
+            print(f"Error updating option row price: {e}")
             
     def update_websocket_status(self, is_connected):
         """

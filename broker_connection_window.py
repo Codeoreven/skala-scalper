@@ -286,7 +286,7 @@ class BrokerConnectionWindow(ctk.CTkToplevel):
             self.show_message("Broker settings not found", "error")
             return
             
-        client_id = self.broker_settings.get("client_id", "")
+        client_id = self.broker_settings.get("api_key", "")
         
         if not client_id:
             self.show_message("Client ID not found in settings", "error")
@@ -337,7 +337,7 @@ class BrokerConnectionWindow(ctk.CTkToplevel):
             
             
             # Get broker settings
-            client_id = self.broker_settings.get("client_id")
+            client_id = self.broker_settings.get("api_key")
             secret_key = self.broker_settings.get("secret_key")
             
             if not client_id or not secret_key:
