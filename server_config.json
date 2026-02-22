@@ -1,0 +1,8 @@
+{
+  "server": {
+    "url": "http://localhost:5000",
+    "auth_endpoint": "/api/auth/login",
+    "timeout": 10
+  },
+  "description": "Server authentication configuration. Update the 'url' field with your web server address."
+}

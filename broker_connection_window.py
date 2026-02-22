@@ -490,6 +490,15 @@ class BrokerConnectionWindow(ctk.CTkToplevel):
                 parent=self
             )
             
+    def show_message(self, message, msg_type="info"):
+        """Show status message"""
+        colors = {
+            "success": "#28a745",
+            "error": "#dc3545",
+            "info": "#1f6aa5"
+        }
+        self.status_label.configure(text=message, text_color=colors.get(msg_type, "#333333"))
+        
     def save_tokens(self, access_token, refresh_token, client_id):
         """Save access and refresh tokens to file"""
         try:
@@ -511,15 +520,6 @@ class BrokerConnectionWindow(ctk.CTkToplevel):
             print(f"Error saving tokens: {e}")
             if hasattr(self.parent, 'add_log'):
                 self.parent.add_log(f"Warning: Could not save tokens: {str(e)}")
-                
-    def show_message(self, message, msg_type="info"):
-        """Show status message"""
-        colors = {
-            "success": "#28a745",
-            "error": "#dc3545",
-            "info": "#1f6aa5"
-        }
-        self.status_label.configure(text=message, text_color=colors.get(msg_type, "#333333"))
         
     def on_close(self):
         """Handle window close"""

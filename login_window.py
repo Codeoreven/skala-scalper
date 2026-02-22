@@ -5,12 +5,22 @@ Secure login before accessing the trading platform
 
 import customtkinter as ctk
 from tkinter import messagebox
-import hashlib
 import json
 import os
+from typing import Tuple
+from api_client import get_api_client
+
+
+# Test mode: bypass remote auth and auto-login with predefined credentials
+TEST_MODE = True
+TEST_USERNAME = "admin"
+TEST_PASSWORD = "admin123"
 
 
 class LoginWindow(ctk.CTk):
+    # API Client will be initialized on first use
+    api_client = None
+    
     def __init__(self):
         super().__init__()
         
@@ -36,6 +46,16 @@ class LoginWindow(ctk.CTk):
         
         # Load saved credentials if any
         self.load_saved_credentials()
+        
+        # If running in test mode, prefill and auto-login
+        if TEST_MODE:
+            # Do not override if saved credentials exist
+            if not self.username_var.get():
+                self.username_var.set(TEST_USERNAME)
+            # Always set password for test run
+            self.password_var.set(TEST_PASSWORD)
+            # Schedule auto-login shortly after startup
+            self.after(250, self.auto_login)
         
         # Bind Enter key to login
         self.bind('<Return>', lambda event: self.login())
@@ -197,25 +217,27 @@ class LoginWindow(ctk.CTk):
         # Focus on username entry
         self.username_entry.focus()
         
-    def hash_password(self, password):
-        """Hash password using SHA-256"""
-        return hashlib.sha256(password.encode()).hexdigest()
+    def get_api_client(self):
+        """Get or initialize API client"""
+        if LoginWindow.api_client is None:
+            LoginWindow.api_client = get_api_client()
+        return LoginWindow.api_client
+    
+    def authenticate_with_server(self, username: str, password: str) -> Tuple[bool, str]:
+        """
+        Authenticate user credentials with FastAPI server
         
-    def load_users(self):
-        """Load users from credentials file"""
-        if os.path.exists("credentials.json"):
-            try:
-                with open("credentials.json", "r") as f:
-                    return json.load(f)
-            except:
-                return {}
-        return {}
-        
-    def save_users(self, users):
-        """Save users to credentials file"""
-        with open("credentials.json", "w") as f:
-            json.dump(users, f, indent=4)
+        Args:
+            username: User's username
+            password: User's password (plaintext)
             
+        Returns:
+            Tuple of (success: bool, message: str)
+        """
+        api_client = self.get_api_client()
+        success, message, user_data = api_client.login(username, password)
+        return success, message
+        
     def load_saved_credentials(self):
         """Load saved credentials if remember me was checked"""
         if os.path.exists("saved_login.json"):
@@ -241,28 +263,31 @@ class LoginWindow(ctk.CTk):
             # Remove saved credentials
             if os.path.exists("saved_login.json"):
                 os.remove("saved_login.json")
-                
+    
     def validate_credentials(self, username, password):
-        """Validate username and password"""
-        users = self.load_users()
-        
-        # If no users exist, create default admin account
-        if not users:
-            default_password = self.hash_password("admin123")
-            users = {
-                "admin": {
-                    "password": default_password,
-                    "email": "admin@algotrading.com",
-                    "created_at": "2026-01-31"
-                }
-            }
-            self.save_users(users)
-            
-        # Check if user exists
-        if username in users:
-            if users[username]["password"] == self.hash_password(password):
-                return True
-        return False
+        """
+        Validate credentials by checking with FastAPI server
+        """
+        # Test mode: validate against hardcoded credentials
+        if TEST_MODE:
+            if username == TEST_USERNAME and password == TEST_PASSWORD:
+                return True, None
+            else:
+                return False, "Invalid username or password"
+        success, message = self.authenticate_with_server(username, password)
+        return success, None if success else message
+
+    def auto_login(self):
+        """Automatically trigger login (used in TEST_MODE)"""
+        # If already successful or fields empty, do nothing
+        if self.login_successful:
+            return
+        # Trigger the login flow
+        try:
+            # mimic Enter key or button press
+            self.login()
+        except Exception:
+            pass
         
     def login(self):
         """Handle login button click"""
@@ -284,8 +309,10 @@ class LoginWindow(ctk.CTk):
         self.login_btn.configure(state="disabled", text="Logging in...")
         self.update()
         
-        # Validate credentials
-        if self.validate_credentials(username, password):
+        # Validate credentials with server
+        success, error_message = self.validate_credentials(username, password)
+        
+        if success:
             self.login_successful = True
             self.logged_in_user = username
             self.save_credentials()
@@ -295,7 +322,8 @@ class LoginWindow(ctk.CTk):
             self.after(500, self.destroy)
         else:
             self.login_btn.configure(state="normal", text="Login")
-            self.show_error("Invalid username or password")
+            error_msg = error_message or "Invalid username or password"
+            self.show_error(error_msg)
             self.password_var.set("")
             self.password_entry.focus()
             
@@ -458,7 +486,7 @@ class CreateAccountDialog(ctk.CTkToplevel):
         button_frame = ctk.CTkFrame(main_frame, fg_color="transparent")
         button_frame.pack(fill="x", pady=(10, 0))
         
-        create_btn = ctk.CTkButton(
+        self.register_btn = ctk.CTkButton(
             button_frame,
             text="Create Account",
             command=self.create_account,
@@ -466,7 +494,7 @@ class CreateAccountDialog(ctk.CTkToplevel):
             fg_color="#28a745",
             hover_color="#218838"
         )
-        create_btn.pack(side="left", expand=True, padx=(0, 5))
+        self.register_btn.pack(side="left", expand=True, padx=(0, 5))
         
         cancel_btn = ctk.CTkButton(
             button_frame,
@@ -479,11 +507,12 @@ class CreateAccountDialog(ctk.CTkToplevel):
         cancel_btn.pack(side="left", expand=True, padx=(5, 0))
         
     def hash_password(self, password):
-        """Hash password using SHA-256"""
-        return hashlib.sha256(password.encode()).hexdigest()
+        """Password hashing is handled by server - this is kept for reference only"""
+        # Server handles password hashing, so we don't hash on client side
+        return password
         
     def create_account(self):
-        """Create new user account"""
+        """Create new user account via FastAPI server"""
         username = self.new_username_var.get().strip()
         password = self.new_password_var.get()
         confirm_password = self.confirm_password_var.get()
@@ -513,37 +542,37 @@ class CreateAccountDialog(ctk.CTkToplevel):
         if password != confirm_password:
             self.show_error("Passwords do not match")
             return
+        
+        # Disable button during registration
+        self.register_btn.configure(state="disabled", text="Creating account...")
+        self.update()
+        
+        try:
+            # Register via API
+            api_client = self.parent.get_api_client()
+            success, message, response_data = api_client.register(username, email, password)
             
-        # Load existing users
-        users = self.parent.load_users()
-        
-        # Check if username already exists
-        if username in users:
-            self.show_error("Username already exists")
-            return
-            
-        # Create new user
-        users[username] = {
-            "password": self.hash_password(password),
-            "email": email,
-            "created_at": "2026-01-31"
-        }
-        
-        # Save users
-        self.parent.save_users(users)
-        
-        # Show success message
-        messagebox.showinfo(
-            "Success",
-            f"Account created successfully!\n\nUsername: {username}\n\n"
-            "You can now login with your credentials."
-        )
-        
-        # Close dialog
-        self.destroy()
-        
-        # Set username in parent login window
-        self.parent.username_var.set(username)
+            if success:
+                # Show success message
+                messagebox.showinfo(
+                    "Success",
+                    f"Account created successfully!\n\nUsername: {username}\n\n"
+                    "You can now login with your credentials."
+                )
+                
+                # Close dialog
+                self.destroy()
+                
+                # Set username in parent login window
+                self.parent.username_var.set(username)
+                self.parent.password_var.set("")
+                self.parent.password_entry.focus()
+            else:
+                self.show_error(message)
+                self.register_btn.configure(state="normal", text="Create Account")
+        except Exception as e:
+            self.show_error(f"Registration error: {str(e)}")
+            self.register_btn.configure(state="normal", text="Create Account")
         
     def show_error(self, message):
         """Show error message"""

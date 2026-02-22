@@ -1,9 +1,9 @@
 {
-    "index_selector": "BANKNIFTY",
+    "index_selector": "BOTH",
     "strike_selector": "1",
     "quantity_lots": "1",
     "max_profit": "100000",
     "max_loss": "50000",
-    "paper_trading": true,
+    "paper_trading": false,
     "full_continuous": false
 }
